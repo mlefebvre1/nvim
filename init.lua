@@ -16,6 +16,7 @@ end
 vim.opt.rtp:prepend(lazypath)
 
 -- Load config
+require("config.fixes") -- upstream nvim bug workarounds, load first
 require("config.options")
 require("config.keymaps")
 require("config.treesitter")

@@ -109,13 +109,62 @@ map("n", "[q", vim.cmd.cprev, { desc = "Previous Quickfix" })
 map("n", "]q", vim.cmd.cnext, { desc = "Next Quickfix" })
 
 -- diagnostic
+local severity_names = {
+	[vim.diagnostic.severity.ERROR] = "error",
+	[vim.diagnostic.severity.WARN] = "warning",
+	[vim.diagnostic.severity.INFO] = "info",
+	[vim.diagnostic.severity.HINT] = "hint",
+}
+
+-- vim.diagnostic.jump() only ever says "No more valid diagnostics to move to", but its
+-- scan wraps, so that message really means "nothing in this buffer matched the severity
+-- filter" rather than "you are already there". Pre-check to say which it is: most linters
+-- report WARN (ruff, clang-tidy), so ]e/[e finds nothing where ]d/[d does.
 local diagnostic_goto = function(next, severity)
+	local want = severity and vim.diagnostic.severity[severity] or nil
 	return function()
+		if vim.tbl_isempty(vim.diagnostic.get(0, { severity = want })) then
+			local counts = {}
+			for _, d in ipairs(vim.diagnostic.get(0)) do
+				local name = severity_names[d.severity] or tostring(d.severity)
+				counts[name] = (counts[name] or 0) + 1
+			end
+			local summary = {}
+			for name, count in pairs(counts) do
+				table.insert(summary, ("%d %s"):format(count, name))
+			end
+			table.sort(summary)
+			if #summary == 0 then
+				vim.notify(
+					"no diagnostics in this buffer: the sign is plugin-drawn (:sign getall) or from another buffer",
+					vim.log.levels.WARN,
+					{ title = "Diagnostics" }
+				)
+			else
+				vim.notify(
+					("no %s diagnostic here, only %s: use ]d/[d to match any severity"):format(
+						severity_names[want] or tostring(want),
+						table.concat(summary, ", ")
+					),
+					vim.log.levels.WARN,
+					{ title = "Diagnostics" }
+				)
+			end
+			return
+		end
+
+		local before = vim.api.nvim_win_get_cursor(0)
 		vim.diagnostic.jump({
 			count = (next and 1 or -1) * vim.v.count1,
-			severity = severity and vim.diagnostic.severity[severity] or nil,
-			float = true,
+			severity = want,
+			on_jump = function(_, bufnr)
+				vim.diagnostic.open_float({ bufnr = bufnr, scope = "cursor", focus = false })
+			end,
 		})
+		local after = vim.api.nvim_win_get_cursor(0)
+		if before[1] == after[1] and before[2] == after[2] then
+			vim.notify("already on a matching diagnostic", vim.log.levels.INFO, { title = "Diagnostics" })
+		end
 	end
 end
 map("n", "<leader>cd", vim.diagnostic.open_float, { desc = "Line Diagnostics" })
